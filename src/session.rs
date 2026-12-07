@@ -6,7 +6,7 @@ use std::{
     time::SystemTime,
 };
 
-use anyhow::Result;
+use anyhow::{Context, Result, bail, ensure};
 use chrono::{DateTime, Utc};
 use rayon::prelude::*;
 use serde_json::Value;
@@ -216,8 +216,16 @@ fn parse_summary(project_dir: &str, path: &Path) -> Result<Session> {
                 }
             }
             "user" => {
-                if s.cwd.is_none() {
-                    s.cwd = v.get("cwd").and_then(Value::as_str).map(String::from);
+                // Prefer the folder the session is filed under over others it worked in.
+                if let Some(cwd) = v.get("cwd").and_then(Value::as_str) {
+                    let is_root = |c: &str| encode_project_dir(c) == project_dir;
+                    match &s.cwd {
+                        None => s.cwd = Some(cwd.to_string()),
+                        Some(cur) if cur != cwd && !is_root(cur) && is_root(cwd) => {
+                            s.cwd = Some(cwd.to_string())
+                        }
+                        _ => {}
+                    }
                 }
                 if let Some(b) = v.get("gitBranch").and_then(Value::as_str) {
                     s.branch = Some(b.to_string());
@@ -430,6 +438,155 @@ pub fn delete_session(claude_dir: &Path, s: &Session) -> Result<usize> {
     Ok(removed)
 }
 
+/// Directory name under `projects/` that Claude Code uses for a working directory
+/// (it counts UTF-16 units, as JavaScript does). Names over `MAX_PROJECT_DIR` additionally
+/// get truncated and hashed by Claude Code, which is not reproduced here.
+fn encode_project_dir(cwd: &str) -> String {
+    cwd.encode_utf16()
+        .map(|u| match u8::try_from(u) {
+            Ok(b) if b.is_ascii_alphanumeric() => b as char,
+            _ => '-',
+        })
+        .collect()
+}
+
+const MAX_PROJECT_DIR: usize = 200;
+
+/// Resolves a typed folder (`~` allowed) to the absolute path Claude Code would see as its cwd.
+fn resolve_folder(input: &str) -> Result<String> {
+    let input = input.trim();
+    let path = match input.strip_prefix('~') {
+        Some(rest) if rest.is_empty() || rest.starts_with('/') => dirs::home_dir()
+            .context("no home directory")?
+            .join(rest.trim_start_matches('/')),
+        _ => PathBuf::from(input),
+    };
+    ensure!(path.is_absolute(), "enter an absolute path (or ~/…)");
+    let path = fs::canonicalize(&path).with_context(|| format!("{}", path.display()))?;
+    ensure!(path.is_dir(), "{} is not a folder", path.display());
+    Ok(path.to_str().context("folder name is not valid UTF-8")?.to_string())
+}
+
+/// Moves a session to another, existing working directory, so `claude --resume` finds it there.
+/// Refiles the transcript and its sibling `<id>/` dir and updates the recorded `cwd`s; the
+/// conversation itself is left untouched. Returns the resolved new folder.
+pub fn move_session(claude_dir: &Path, s: &Session, target: &str) -> Result<String> {
+    let new_cwd = resolve_folder(target)?;
+    let old_cwd = s.cwd.as_deref().context("session has no recorded folder")?;
+    // The list may be stale by now, so check again.
+    ensure!(
+        !live_session_ids(claude_dir).contains(&s.id),
+        "session is running in Claude Code; exit it first"
+    );
+    let dir_name = encode_project_dir(&new_cwd);
+    ensure!(dir_name.len() <= MAX_PROJECT_DIR, "folder path is too long");
+
+    let new_dir = claude_dir.join("projects").join(&dir_name);
+    let new_path = new_dir.join(format!("{}.jsonl", s.id));
+    let (old_side, new_side) = (s.path.with_extension(""), new_path.with_extension(""));
+    // Different folders can share a project dir (`a_b` and `a-b`): then only the cwds change.
+    let refile = new_path != s.path;
+    if !refile && new_cwd == old_cwd {
+        bail!("session is already in that folder");
+    }
+    if refile {
+        for p in [&new_path, &new_side] {
+            ensure!(!p.exists(), "{} already exists", p.display());
+        }
+    }
+
+    // Until the final rename, a failure leaves the session usable in its old place.
+    if old_side.is_dir() {
+        rewrite_cwds_in_dir(&old_side, old_cwd, &new_cwd)?;
+    }
+    create_private_dir(&new_dir)?;
+    if !refile {
+        rewrite_cwds(&s.path, &new_path, old_cwd, &new_cwd)?;
+        return Ok(new_cwd);
+    }
+    let move_side = old_side.is_dir();
+    if move_side {
+        fs::rename(&old_side, &new_side)?;
+    }
+    let res = rewrite_cwds(&s.path, &new_path, old_cwd, &new_cwd).and_then(|()| {
+        fs::remove_file(&s.path).map_err(|e| {
+            let _ = fs::remove_file(&new_path);
+            e.into()
+        })
+    });
+    if let Err(e) = res {
+        if move_side {
+            fs::rename(&new_side, &old_side)
+                .with_context(|| format!("{e}; could not restore {}", old_side.display()))?;
+        }
+        return Err(e);
+    }
+    Ok(new_cwd)
+}
+
+fn create_private_dir(dir: &Path) -> Result<()> {
+    let mut b = fs::DirBuilder::new();
+    b.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+    Ok(b.create(dir)?)
+}
+
+fn rewrite_cwds_in_dir(dir: &Path, old: &str, new: &str) -> Result<()> {
+    for e in fs::read_dir(dir)? {
+        let e = e?;
+        let p = e.path();
+        if e.file_type()?.is_dir() {
+            rewrite_cwds_in_dir(&p, old, new)?;
+        } else if p.extension().is_some_and(|x| x == "jsonl") {
+            rewrite_cwds(&p, &p, old, new)?;
+        }
+    }
+    Ok(())
+}
+
+/// Writes transcript `src` to `dst` (may be the same file) with each entry's `cwd` moved from
+/// `old` to `new`. All other lines are copied byte for byte; permissions and mtime are kept.
+fn rewrite_cwds(src: &Path, dst: &Path, old: &str, new: &str) -> Result<()> {
+    let meta = fs::metadata(src)?;
+    let data = fs::read(src)?;
+    let mut out = Vec::with_capacity(data.len());
+    for line in data.split_inclusive(|&b| b == b'\n') {
+        match rewrite_line(line, old, new) {
+            Some(l) => {
+                out.extend(l);
+                if line.ends_with(b"\n") {
+                    out.push(b'\n');
+                }
+            }
+            None => out.extend_from_slice(line),
+        }
+    }
+    let tmp = dst.with_extension("jsonl.tmp");
+    let write = || -> Result<()> {
+        // Copy first so the file never has wider permissions than the original.
+        fs::copy(src, &tmp)?;
+        fs::write(&tmp, &out)?;
+        File::options().write(true).open(&tmp)?.set_modified(meta.modified()?)?;
+        Ok(fs::rename(&tmp, dst)?)
+    };
+    write().inspect_err(|_| {
+        let _ = fs::remove_file(&tmp);
+    })
+}
+
+fn rewrite_line(line: &[u8], old: &str, new: &str) -> Option<Vec<u8>> {
+    let mut v: Value = serde_json::from_slice(line).ok()?;
+    let cwd = v.get("cwd")?.as_str()?;
+    let rest = cwd.strip_prefix(old)?;
+    if !rest.is_empty() && !rest.starts_with('/') {
+        return None;
+    }
+    let moved = format!("{new}{rest}");
+    v["cwd"] = Value::String(moved);
+    serde_json::to_vec(&v).ok()
+}
+
 pub fn human_size(bytes: u64) -> String {
     const UNITS: [&str; 4] = ["B", "K", "M", "G"];
     let mut v = bytes as f64;
@@ -450,5 +607,131 @@ pub fn human_tokens(n: u64) -> String {
         0..1_000 => n.to_string(),
         1_000..1_000_000 => format!("{:.1}k", n as f64 / 1e3),
         _ => format!("{:.1}M", n as f64 / 1e6),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A throwaway `.claude` dir plus `old`/`new` work folders, removed on drop.
+    struct Fixture(PathBuf);
+
+    impl Fixture {
+        fn new(name: &str) -> Self {
+            let root = std::env::temp_dir().join(format!("cc-{name}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&root);
+            fs::create_dir_all(&root).unwrap();
+            Fixture(fs::canonicalize(root).unwrap())
+        }
+        fn folder(&self, name: &str) -> String {
+            let p = self.0.join(name);
+            fs::create_dir_all(&p).unwrap();
+            p.to_str().unwrap().to_string()
+        }
+        fn claude(&self) -> PathBuf {
+            self.0.join("claude")
+        }
+        /// Files session `id` under `cwd`, with a subagent transcript.
+        fn session(&self, cwd: &str) -> Session {
+            let dir = self.claude().join("projects").join(encode_project_dir(cwd));
+            fs::create_dir_all(dir.join("id/subagents")).unwrap();
+            fs::write(dir.join("id.jsonl"), transcript(cwd)).unwrap();
+            fs::write(dir.join("id/subagents/a.jsonl"), transcript(cwd)).unwrap();
+            self.load()
+        }
+        fn load(&self) -> Session {
+            let mut all = load_all(&self.claude(), &[]).unwrap();
+            assert_eq!(all.len(), 1);
+            all.remove(0)
+        }
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// Covers: another folder first, the root, a subfolder, a sibling sharing the prefix,
+    /// the path inside message text, a broken line, and no trailing newline.
+    fn transcript(cwd: &str) -> String {
+        [
+            r#"{"type":"user","cwd":"/elsewhere","message":{"content":"hi"}}"#.to_string(),
+            format!(r#"{{"type":"user","z":1,"cwd":"{cwd}","a":{{"cwd":"{cwd}"}},"message":{{"content":"see {cwd}/x"}}}}"#),
+            format!(r#"{{"type":"user","cwd":"{cwd}/sub"}}"#),
+            format!(r#"{{"type":"user","cwd":"{cwd}-other"}}"#),
+            "{broken".to_string(),
+            r#"{ "type": "ai-title",  "aiTitle": "T" }"#.to_string(),
+        ]
+        .join("\n")
+    }
+
+    fn expected(old: &str, new: &str) -> String {
+        transcript(old)
+            .replace(&format!(r#""z":1,"cwd":"{old}""#), &format!(r#""z":1,"cwd":"{new}""#))
+            .replace(&format!("{old}/sub"), &format!("{new}/sub"))
+    }
+
+    #[test]
+    fn encodes_like_claude_code() {
+        assert_eq!(encode_project_dir("/mnt/Videos/_you.tube"), "-mnt-Videos--you-tube");
+        assert_eq!(encode_project_dir("/ü/😀"), "-----");
+    }
+
+    #[test]
+    fn moves_session_and_subagents() {
+        let fx = Fixture::new("move");
+        let (old, new) = (fx.folder("old"), fx.folder("new"));
+        let s = fx.session(&old);
+        assert_eq!(s.cwd.as_deref(), Some(old.as_str()));
+
+        assert_eq!(move_session(&fx.claude(), &s, &format!("{new}/")).unwrap(), new);
+
+        let moved = fx.load();
+        assert_eq!(moved.cwd.as_deref(), Some(new.as_str()));
+        assert_eq!(moved.project_dir, encode_project_dir(&new));
+        assert_eq!(moved.mtime, s.mtime);
+        assert!(!s.path.with_extension("").exists());
+        let side = moved.path.with_extension("").join("subagents/a.jsonl");
+        for p in [&moved.path, &side] {
+            assert_eq!(fs::read_to_string(p).unwrap(), expected(&old, &new));
+        }
+    }
+
+    #[test]
+    fn moves_between_folders_sharing_a_project_dir() {
+        let fx = Fixture::new("same");
+        let (old, new) = (fx.folder("a_b"), fx.folder("a-b"));
+        let s = fx.session(&old);
+        move_session(&fx.claude(), &s, &new).unwrap();
+        assert_eq!(fs::read_to_string(&s.path).unwrap(), expected(&old, &new));
+        assert!(s.path.with_extension("").is_dir());
+    }
+
+    #[test]
+    fn refuses_without_touching_the_session() {
+        let fx = Fixture::new("refuse");
+        let (old, new) = (fx.folder("old"), fx.folder("new"));
+        let s = fx.session(&old);
+        let claude = fx.claude();
+        assert!(move_session(&claude, &s, &old).is_err());
+        assert!(move_session(&claude, &s, "relative").is_err());
+        assert!(move_session(&claude, &s, &format!("{new}/missing")).is_err());
+
+        let sessions = claude.join("sessions");
+        fs::create_dir_all(&sessions).unwrap();
+        let pid = std::process::id();
+        let record = format!(r#"{{"pid":{pid},"sessionId":"id"}}"#);
+        fs::write(sessions.join("1.json"), record).unwrap();
+        assert!(move_session(&claude, &s, &new).is_err());
+        fs::remove_dir_all(&sessions).unwrap();
+
+        let taken = claude.join("projects").join(encode_project_dir(&new));
+        fs::create_dir_all(&taken).unwrap();
+        fs::write(taken.join("id.jsonl"), "keep").unwrap();
+        assert!(move_session(&claude, &s, &new).is_err());
+        assert_eq!(fs::read_to_string(taken.join("id.jsonl")).unwrap(), "keep");
+        assert_eq!(fs::read_to_string(&s.path).unwrap(), transcript(&old));
     }
 }

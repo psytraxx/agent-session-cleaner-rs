@@ -56,6 +56,7 @@ enum Mode {
     Filter,
     Conversation,
     ConfirmDelete,
+    Move,
 }
 
 struct App {
@@ -67,8 +68,10 @@ struct App {
     filter: String,
     sort: SortBy,
     mode: Mode,
-    /// Mode to return to when the delete dialog is cancelled.
+    /// Mode to return to when a dialog is cancelled.
     prev_mode: Mode,
+    /// Target folder being typed in the move dialog.
+    move_target: String,
     scroll: u16,
     status: Option<String>,
     cache: HashMap<PathBuf, (Option<SystemTime>, Rc<Vec<Message>>)>,
@@ -87,6 +90,7 @@ impl App {
             sort: SortBy::LastActive,
             mode: Mode::List,
             prev_mode: Mode::List,
+            move_target: String::new(),
             scroll: 0,
             status: None,
             cache: HashMap::new(),
@@ -202,6 +206,7 @@ impl App {
             Mode::Filter => self.key_filter(key),
             Mode::Conversation => self.key_conversation(key),
             Mode::ConfirmDelete => self.key_confirm(key),
+            Mode::Move => self.key_move(key),
         }
     }
 
@@ -234,6 +239,7 @@ impl App {
                 self.mode = Mode::Conversation;
             }
             KeyCode::Char('d') | KeyCode::Delete => self.ask_delete(),
+            KeyCode::Char('m') => self.ask_move(),
             _ => {}
         }
     }
@@ -249,6 +255,67 @@ impl App {
         }
         self.prev_mode = self.mode;
         self.mode = Mode::ConfirmDelete;
+    }
+
+    fn ask_move(&mut self) {
+        let Some(s) = self.selected() else { return };
+        if s.live {
+            self.status = Some("This session is running in Claude Code. Exit it first.".into());
+            return;
+        }
+        let Some(cwd) = &s.cwd else {
+            self.status = Some("This session has no recorded folder to move from.".into());
+            return;
+        };
+        self.move_target = session::shorten_home(cwd);
+        self.prev_mode = self.mode;
+        self.mode = Mode::Move;
+    }
+
+    fn key_move(&mut self, key: KeyEvent) {
+        self.status = None;
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        match key.code {
+            KeyCode::Enter => self.do_move(),
+            KeyCode::Esc => self.mode = self.prev_mode,
+            KeyCode::Backspace => {
+                self.move_target.pop();
+            }
+            KeyCode::Char('u') if ctrl => self.move_target.clear(),
+            // Delete the last path component, keeping the slash before it.
+            KeyCode::Char('w') if ctrl => {
+                let keep = self.move_target.trim_end_matches('/').rfind('/').map_or(0, |i| i + 1);
+                self.move_target.truncate(keep);
+            }
+            KeyCode::Char(c) if !ctrl => self.move_target.push(c),
+            _ => {}
+        }
+    }
+
+    fn do_move(&mut self) {
+        let Some(s) = self.selected().cloned() else { return };
+        let folder = match session::move_session(&self.claude_dir, &s, &self.move_target) {
+            Ok(folder) => folder,
+            // Stay in the dialog so the path can be corrected.
+            Err(e) => {
+                self.status = Some(format!("Move failed: {e:#}"));
+                return;
+            }
+        };
+        self.mode = Mode::List;
+        self.cache.remove(&s.path);
+        // Forget the old entry: size and mtime can be unchanged, so a reload might reuse it.
+        self.sessions.retain(|x| x.path != s.path);
+        self.visible.clear();
+        self.status = Some(match self.reload() {
+            Ok(()) => format!(
+                "Moved to {}. Run there: claude --resume {}",
+                session::shorten_home(&folder),
+                s.id
+            ),
+            Err(e) => format!("Moved, but reload failed: {e}"),
+        });
+        self.refresh_view_selecting(Some(s.id));
     }
 
     fn key_filter(&mut self, key: KeyEvent) {
@@ -294,6 +361,7 @@ impl App {
                 self.scroll = 0;
             }
             KeyCode::Char('d') | KeyCode::Delete => self.ask_delete(),
+            KeyCode::Char('m') => self.ask_move(),
             _ => {}
         }
     }
@@ -375,7 +443,10 @@ fn draw(f: &mut Frame, app: &mut App) {
     .areas(f.area());
 
     draw_header(f, app, header);
-    let base = if app.mode == Mode::ConfirmDelete { app.prev_mode } else { app.mode };
+    let base = match app.mode {
+        Mode::ConfirmDelete | Mode::Move => app.prev_mode,
+        m => m,
+    };
     match base {
         Mode::Conversation => draw_conversation(f, app, body),
         _ => {
@@ -392,8 +463,10 @@ fn draw(f: &mut Frame, app: &mut App) {
     }
     draw_footer(f, app, footer);
 
-    if app.mode == Mode::ConfirmDelete {
-        draw_confirm(f, app);
+    match app.mode {
+        Mode::ConfirmDelete => draw_confirm(f, app),
+        Mode::Move => draw_move(f, app),
+        _ => {}
     }
 }
 
@@ -585,12 +658,20 @@ fn draw_footer(f: &mut Frame, app: &App, area: Rect) {
     }
     let keys: &[(&str, &str)] = match app.mode {
         Mode::ConfirmDelete => &[("enter", "delete"), ("esc", "cancel")],
+        Mode::Move => &[
+            ("type", "new folder"),
+            ("ctrl-w", "delete last part"),
+            ("ctrl-u", "clear"),
+            ("enter", "move"),
+            ("esc", "cancel"),
+        ],
         Mode::List => &[
             ("↑↓/jk", "move"),
             ("enter", "open"),
             ("/", "filter"),
             ("s", "sort"),
             ("d", "delete"),
+            ("m", "move"),
             ("r", "reload"),
             ("q", "quit"),
         ],
@@ -598,6 +679,7 @@ fn draw_footer(f: &mut Frame, app: &App, area: Rect) {
         Mode::Conversation => &[
             ("↑↓/jk", "scroll"),
             ("d", "delete"),
+            ("m", "move"),
             ("pgup/pgdn", "page"),
             ("g/G", "top/bottom"),
             ("n/p", "next/prev session"),
@@ -612,17 +694,46 @@ fn draw_footer(f: &mut Frame, app: &App, area: Rect) {
     f.render_widget(Line::from(spans), area);
 }
 
-fn draw_confirm(f: &mut Frame, app: &App) {
-    let Some(s) = app.selected() else { return };
-    let area = f.area();
-    let w = 64.min(area.width);
-    let h = 8.min(area.height);
-    let popup = Rect::new(
+fn popup_area(area: Rect, w: u16, h: u16) -> Rect {
+    let (w, h) = (w.min(area.width), h.min(area.height));
+    Rect::new(
         area.x + (area.width - w) / 2,
         area.y + (area.height - h) / 2,
         w,
         h,
+    )
+}
+
+fn draw_move(f: &mut Frame, app: &App) {
+    let Some(s) = app.selected() else { return };
+    let popup = popup_area(f.area(), 90, 9);
+    f.render_widget(Clear, popup);
+    // Keep the end of a long path, where the typing happens, in view.
+    let room = popup.width.saturating_sub(6) as usize;
+    let skip = app.move_target.chars().count().saturating_sub(room);
+    let input: String = app.move_target.chars().skip(skip).collect();
+    let text = vec![
+        Line::from(s.display_title().to_string()).fg(ACCENT),
+        Line::from(format!("from {}", s.project())).dim(),
+        Line::raw(""),
+        Line::from(vec!["› ".fg(ACCENT), input.bold(), "▏".fg(ACCENT)]),
+        Line::raw(""),
+        Line::from("The folder must already exist. Only the session moves, not your files.").dim(),
+    ];
+    f.render_widget(
+        Paragraph::new(text).block(
+            Block::bordered()
+                .border_type(BorderType::Rounded)
+                .border_style(Style::new().fg(ACCENT))
+                .title(" Move session to folder "),
+        ),
+        popup,
     );
+}
+
+fn draw_confirm(f: &mut Frame, app: &App) {
+    let Some(s) = app.selected() else { return };
+    let popup = popup_area(f.area(), 64, 8);
     f.render_widget(Clear, popup);
     let text = vec![
         Line::from("Delete this session permanently?").bold(),
@@ -651,7 +762,8 @@ fn draw_confirm(f: &mut Frame, app: &App) {
 fn run(term: &mut DefaultTerminal, mut app: App) -> Result<()> {
     while !app.quit {
         // Pick up sessions created, changed or deleted outside the app (only changed files are re-parsed).
-        if app.mode != Mode::ConfirmDelete && app.last_reload.elapsed() >= Duration::from_secs(3)
+        if !matches!(app.mode, Mode::ConfirmDelete | Mode::Move)
+            && app.last_reload.elapsed() >= Duration::from_secs(3)
             && let Err(e) = app.reload() {
                 app.status = Some(format!("Reload failed: {e}"));
             }
