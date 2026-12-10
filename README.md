@@ -115,7 +115,7 @@ git push origin v0.2.0
 ```
 
 The release workflow creates a GitHub release with notes generated from the
-commits and PRs since the last tag. It attaches binaries for Linux and macOS
+commits and PRs since the last tag. It attaches binaries for Linux
 (x86_64 and arm64), each with a SHA-256 checksum.
 
 ## License

@@ -9,7 +9,7 @@ A ratatui TUI for browsing, deleting and moving Claude Code sessions stored unde
 - `src/session.rs`: reading transcripts (`load_all`, `load_messages`), `delete_session`,
   `move_session`, and the unit tests.
 - `scripts/screenshots.sh`: regenerates `docs/*.png` from made-up data (`scripts/demo-data.py`).
-- `.github/workflows/ci.yml`: fmt, clippy and tests on Linux and macOS.
+- `.github/workflows/ci.yml`: fmt, clippy and tests on Linux.
 - `.github/workflows/release.yml`: builds binaries and creates a release when a `v*` tag is pushed.
 
 ## Before every push
