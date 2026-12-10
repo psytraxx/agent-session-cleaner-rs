@@ -106,13 +106,17 @@ The screenshots above use made-up sessions. To regenerate them, run
 
 ### Releases
 
-When you push a tag such as `v0.1.0`, the release workflow builds binaries for
-Linux and macOS and attaches them to a GitHub release:
+To make a release, set `version` in `Cargo.toml`, commit, then tag and push.
+The tag must be `v` plus that version:
 
 ```sh
-git tag v0.1.0
-git push origin v0.1.0
+git tag v0.2.0
+git push origin v0.2.0
 ```
+
+The release workflow creates a GitHub release with notes generated from the
+commits and PRs since the last tag. It attaches binaries for Linux and macOS
+(x86_64 and arm64), each with a SHA-256 checksum.
 
 ## License
 
