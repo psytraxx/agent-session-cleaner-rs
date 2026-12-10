@@ -36,9 +36,36 @@ folder so that `claude --resume` finds it there.
 
 ### Prebuilt binaries
 
-Download the archive for your platform from the
-[releases page](https://github.com/psytraxx/claude-cleaner-rs/releases), unpack it,
-and put `claude-cleaner` on your `PATH`.
+Each [release](https://github.com/psytraxx/claude-cleaner-rs/releases) has
+binaries for Linux on x86_64 and arm64 (aarch64). They need glibc 2.39 or
+later, for example Ubuntu 24.04, Debian 13 or Fedora 40. On older systems,
+[build from source](#from-source).
+
+To install the latest release into `~/.local/bin`:
+
+```sh
+repo=psytraxx/claude-cleaner-rs
+tag=$(curl -fsSLo /dev/null -w '%{url_effective}' "https://github.com/$repo/releases/latest" | sed 's|.*/||')
+asset="claude-cleaner-$tag-$(uname -m)-unknown-linux-gnu"
+curl -fsSLO "https://github.com/$repo/releases/download/$tag/$asset.tar.gz"
+curl -fsSLO "https://github.com/$repo/releases/download/$tag/$asset.sha256"
+sha256sum -c "$asset.sha256"
+tar xzf "$asset.tar.gz"
+install -Dm755 claude-cleaner ~/.local/bin/claude-cleaner
+```
+
+The `sha256sum -c` step checks the download against its published checksum.
+Make sure `~/.local/bin` is on your `PATH`. To update, run the same commands
+again.
+
+With the GitHub CLI, you can download and check a release this way:
+
+```sh
+gh release download -R psytraxx/claude-cleaner-rs -p "*$(uname -m)*"
+sha256sum -c claude-cleaner-*.sha256
+tar xzf claude-cleaner-*.tar.gz
+install -Dm755 claude-cleaner ~/.local/bin/claude-cleaner
+```
 
 ### From source
 
