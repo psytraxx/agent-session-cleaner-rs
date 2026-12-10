@@ -2,6 +2,18 @@
 name = "claude-cleaner"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.88"
+description = "Terminal UI to browse, delete and move Claude Code sessions"
+license = "MIT"
+repository = "https://github.com/psytraxx/claude-cleaner-rs"
+readme = "README.md"
+keywords = ["claude", "claude-code", "tui", "cli"]
+categories = ["command-line-utilities"]
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
 
 [dependencies]
 anyhow = "1.0.105"

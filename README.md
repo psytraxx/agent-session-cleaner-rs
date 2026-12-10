@@ -1,0 +1,112 @@
+# claude-cleaner
+
+[![CI](https://github.com/psytraxx/claude-cleaner-rs/actions/workflows/ci.yml/badge.svg)](https://github.com/psytraxx/claude-cleaner-rs/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+A terminal UI for browsing, reading, deleting and moving your
+[Claude Code](https://claude.com/claude-code) sessions.
+
+Claude Code keeps every conversation as a JSONL transcript under
+`~/.claude/projects/`, along with extra per-session data in other folders. Over
+time this grows large. claude-cleaner lists every session with its project,
+size, message count, token usage and when it was last active. You can read a
+conversation, delete sessions you no longer need, or move a session to another
+folder so that `claude --resume` finds it there.
+
+## Features
+
+- **List every session** across all projects, sorted by last activity, size,
+  message count or project.
+- **Filter** the list as you type.
+- **Read a conversation** inside the app, with user, assistant and tool messages.
+- **Delete a session** and the data Claude Code keeps for it elsewhere: the
+  subagent transcripts, `file-history/`, `session-env/`, `tasks/`, `debug/` and
+  `todos/`.
+- **Move a session** to another existing folder. The transcript is refiled
+  and its recorded working directory is updated. The conversation itself is
+  not changed.
+- **Live reload**: the list updates as sessions change. Sessions that are
+  still running in Claude Code are detected and cannot be moved.
+
+## Installation
+
+### Prebuilt binaries
+
+Download the archive for your platform from the
+[releases page](https://github.com/psytraxx/claude-cleaner-rs/releases), unpack it,
+and put `claude-cleaner` on your `PATH`.
+
+### From source
+
+You need Rust 1.88 or later (edition 2024).
+
+```sh
+cargo install --git https://github.com/psytraxx/claude-cleaner-rs
+```
+
+## Usage
+
+```sh
+claude-cleaner              # uses $CLAUDE_CONFIG_DIR, or ~/.claude
+claude-cleaner /path/to/.claude
+```
+
+### Keys
+
+**Session list**
+
+| Key                 | Action                              |
+| ------------------- | ----------------------------------- |
+| `↑`/`↓`, `k`/`j`    | Move the selection                  |
+| `PgUp`/`PgDn`       | Move the selection by a page        |
+| `g`/`G`, `Home`/`End` | Jump to the first or last session |
+| `Enter`, `l`        | Open the conversation               |
+| `/`                 | Filter the list                     |
+| `s`                 | Change the sort order               |
+| `r`                 | Reload                              |
+| `d`, `Del`          | Delete the session (asks to confirm) |
+| `m`                 | Move the session to another folder  |
+| `q`, `Esc`          | Quit (`Esc` clears the filter first) |
+
+**Conversation view**
+
+| Key                   | Action                       |
+| --------------------- | ---------------------------- |
+| `↑`/`↓`, `k`/`j`      | Scroll                       |
+| `PgUp`/`PgDn`, `Space` | Scroll by a page            |
+| `g`/`G`               | Jump to the top or bottom    |
+| `n`/`p`               | Open the next or previous session |
+| `d`, `m`              | Delete or move this session  |
+| `q`, `Esc`, `h`, `←`  | Back to the list             |
+
+**Move dialog**: type an absolute path (or `~/…`), then press `Enter`.
+`Ctrl-W` deletes the last path component, `Ctrl-U` clears the field, and
+`Esc` cancels.
+
+## Caution
+
+Deleting a session cannot be undone. Make a backup of `~/.claude` if you are
+unsure. Exit a session in Claude Code before you move it.
+
+## Development
+
+```sh
+cargo run
+cargo test
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+```
+
+### Releases
+
+When you push a tag such as `v0.1.0`, the release workflow builds binaries for
+Linux and macOS and attaches them to a GitHub release:
+
+```sh
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+## License
+
+[MIT](LICENSE)
