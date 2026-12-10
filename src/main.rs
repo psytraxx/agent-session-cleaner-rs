@@ -159,8 +159,11 @@ impl App {
         let pos = selected_id
             .and_then(|id| self.visible.iter().position(|&i| self.sessions[i].id == id))
             .unwrap_or_else(|| old_row.min(self.visible.len().saturating_sub(1)));
-        self.table
-            .select(if self.visible.is_empty() { None } else { Some(pos) });
+        self.table.select(if self.visible.is_empty() {
+            None
+        } else {
+            Some(pos)
+        });
     }
 
     fn selected(&self) -> Option<&Session> {
@@ -284,7 +287,11 @@ impl App {
             KeyCode::Char('u') if ctrl => self.move_target.clear(),
             // Delete the last path component, keeping the slash before it.
             KeyCode::Char('w') if ctrl => {
-                let keep = self.move_target.trim_end_matches('/').rfind('/').map_or(0, |i| i + 1);
+                let keep = self
+                    .move_target
+                    .trim_end_matches('/')
+                    .rfind('/')
+                    .map_or(0, |i| i + 1);
                 self.move_target.truncate(keep);
             }
             KeyCode::Char(c) if !ctrl => self.move_target.push(c),
@@ -293,7 +300,9 @@ impl App {
     }
 
     fn do_move(&mut self) {
-        let Some(s) = self.selected().cloned() else { return };
+        let Some(s) = self.selected().cloned() else {
+            return;
+        };
         let folder = match session::move_session(&self.claude_dir, &s, &self.move_target) {
             Ok(folder) => folder,
             // Stay in the dialog so the path can be corrected.
@@ -370,7 +379,9 @@ impl App {
         match key.code {
             KeyCode::Enter | KeyCode::Char('y') | KeyCode::Char('Y') => {
                 self.mode = Mode::List;
-                let Some(s) = self.selected().cloned() else { return };
+                let Some(s) = self.selected().cloned() else {
+                    return;
+                };
                 match session::delete_session(&self.claude_dir, &s) {
                     Ok(n) => {
                         self.cache.remove(&s.path);
@@ -487,7 +498,10 @@ fn draw_header(f: &mut Frame, app: &App, area: Rect) {
     ];
     if !app.filter.is_empty() || app.mode == Mode::Filter {
         spans.push("  filter: ".dim());
-        spans.push(Span::styled(app.filter.clone(), Style::new().fg(ACCENT).bold()));
+        spans.push(Span::styled(
+            app.filter.clone(),
+            Style::new().fg(ACCENT).bold(),
+        ));
         if app.mode == Mode::Filter {
             spans.push("▏".fg(ACCENT));
         }
@@ -531,7 +545,11 @@ fn draw_table(f: &mut Frame, app: &mut App, area: Rect) {
         Row::new(["Active", "Project", "Title", "Msgs", "Size"])
             .style(Style::new().bold().fg(ACCENT)),
     )
-    .row_highlight_style(Style::new().bg(Color::Rgb(60, 60, 70)).add_modifier(Modifier::BOLD))
+    .row_highlight_style(
+        Style::new()
+            .bg(Color::Rgb(60, 60, 70))
+            .add_modifier(Modifier::BOLD),
+    )
     .highlight_symbol("▶ ")
     .block(
         Block::bordered()
@@ -543,7 +561,10 @@ fn draw_table(f: &mut Frame, app: &mut App, area: Rect) {
     let mut sb = ScrollbarState::new(app.visible.len()).position(app.table.selected().unwrap_or(0));
     f.render_stateful_widget(
         Scrollbar::new(ScrollbarOrientation::VerticalRight),
-        area.inner(ratatui::layout::Margin { vertical: 1, horizontal: 0 }),
+        area.inner(ratatui::layout::Margin {
+            vertical: 1,
+            horizontal: 0,
+        }),
         &mut sb,
     );
 }
@@ -571,7 +592,10 @@ fn draw_detail(f: &mut Frame, app: &mut App, area: Rect) {
         kv("branch", s.branch.clone().unwrap_or_else(|| "—".into())),
         kv("model", s.model.clone().unwrap_or_else(|| "—".into())),
         kv("started", fmt_time(s.start)),
-        kv("last", format!("{} ({})", fmt_time(s.end), fmt_duration(&s))),
+        kv(
+            "last",
+            format!("{} ({})", fmt_time(s.end), fmt_duration(&s)),
+        ),
         kv(
             "messages",
             format!("{} user · {} assistant", s.user_msgs, s.assistant_msgs),
@@ -600,13 +624,17 @@ fn draw_detail(f: &mut Frame, app: &mut App, area: Rect) {
         ]));
     }
     f.render_widget(
-        Paragraph::new(lines).wrap(Wrap { trim: false }).block(block),
+        Paragraph::new(lines)
+            .wrap(Wrap { trim: false })
+            .block(block),
         area,
     );
 }
 
 fn draw_conversation(f: &mut Frame, app: &mut App, area: Rect) {
-    let Some(s) = app.selected().cloned() else { return };
+    let Some(s) = app.selected().cloned() else {
+        return;
+    };
     let msgs = app.messages();
     let mut text = Text::default();
     for m in msgs.iter() {
@@ -646,7 +674,10 @@ fn draw_conversation(f: &mut Frame, app: &mut App, area: Rect) {
     let mut sb = ScrollbarState::new(max_scroll as usize).position(app.scroll as usize);
     f.render_stateful_widget(
         Scrollbar::new(ScrollbarOrientation::VerticalRight),
-        area.inner(ratatui::layout::Margin { vertical: 1, horizontal: 0 }),
+        area.inner(ratatui::layout::Margin {
+            vertical: 1,
+            horizontal: 0,
+        }),
         &mut sb,
     );
 }
@@ -688,7 +719,10 @@ fn draw_footer(f: &mut Frame, app: &App, area: Rect) {
     };
     let mut spans = Vec::new();
     for (k, d) in keys {
-        spans.push(Span::styled(format!(" {k} "), Style::new().fg(ACCENT).bold()));
+        spans.push(Span::styled(
+            format!(" {k} "),
+            Style::new().fg(ACCENT).bold(),
+        ));
         spans.push(Span::styled(format!("{d}  "), Style::new().fg(Color::Gray)));
     }
     f.render_widget(Line::from(spans), area);
@@ -764,14 +798,16 @@ fn run(term: &mut DefaultTerminal, mut app: App) -> Result<()> {
         // Pick up sessions created, changed or deleted outside the app (only changed files are re-parsed).
         if !matches!(app.mode, Mode::ConfirmDelete | Mode::Move)
             && app.last_reload.elapsed() >= Duration::from_secs(3)
-            && let Err(e) = app.reload() {
-                app.status = Some(format!("Reload failed: {e}"));
-            }
+            && let Err(e) = app.reload()
+        {
+            app.status = Some(format!("Reload failed: {e}"));
+        }
         term.draw(|f| draw(f, &mut app))?;
         if event::poll(Duration::from_millis(250))?
-            && let Event::Key(key) = event::read()? {
-                app.handle_key(key);
-            }
+            && let Event::Key(key) = event::read()?
+        {
+            app.handle_key(key);
+        }
     }
     Ok(())
 }

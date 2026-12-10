@@ -153,19 +153,15 @@ fn live_session_ids(claude_dir: &Path) -> HashSet<String> {
             Some(pid) if cfg!(target_os = "linux") => Path::new(&format!("/proc/{pid}")).exists(),
             _ => true,
         };
-        if alive
-            && let Some(id) = v.get("sessionId").and_then(Value::as_str) {
-                out.insert(id.to_string());
-            }
+        if alive && let Some(id) = v.get("sessionId").and_then(Value::as_str) {
+            out.insert(id.to_string());
+        }
     }
     out
 }
 
 fn parse_ts(v: &Value) -> Option<DateTime<Utc>> {
-    v.get("timestamp")?
-        .as_str()?
-        .parse::<DateTime<Utc>>()
-        .ok()
+    v.get("timestamp")?.as_str()?.parse::<DateTime<Utc>>().ok()
 }
 
 fn parse_summary(project_dir: &str, path: &Path) -> Result<Session> {
@@ -255,9 +251,10 @@ fn parse_summary(project_dir: &str, path: &Path) -> Result<Session> {
                         continue;
                     }
                     if let Some(m) = msg.get("model").and_then(Value::as_str)
-                        && !m.starts_with('<') {
-                            s.model = Some(m.to_string());
-                        }
+                        && !m.starts_with('<')
+                    {
+                        s.model = Some(m.to_string());
+                    }
                     if let Some(u) = msg.get("usage") {
                         let g = |k: &str| u.get(k).and_then(Value::as_u64).unwrap_or(0);
                         s.input_tokens += g("input_tokens")
@@ -333,7 +330,11 @@ pub fn load_messages(path: &Path) -> Vec<Message> {
                     continue;
                 }
                 if let Some(text) = user_prompt_text(&v) {
-                    out.push(Message { role: Role::User, timestamp: ts, text });
+                    out.push(Message {
+                        role: Role::User,
+                        timestamp: ts,
+                        text,
+                    });
                 } else if let Some(Value::Array(blocks)) =
                     v.get("message").and_then(|m| m.get("content"))
                 {
@@ -366,13 +367,14 @@ pub fn load_messages(path: &Path) -> Vec<Message> {
                     match b.get("type").and_then(Value::as_str) {
                         Some("text") => {
                             if let Some(t) = b.get("text").and_then(Value::as_str)
-                                && !t.trim().is_empty() {
-                                    out.push(Message {
-                                        role: Role::Assistant,
-                                        timestamp: ts,
-                                        text: t.trim().to_string(),
-                                    });
-                                }
+                                && !t.trim().is_empty()
+                            {
+                                out.push(Message {
+                                    role: Role::Assistant,
+                                    timestamp: ts,
+                                    text: t.trim().to_string(),
+                                });
+                            }
                         }
                         Some("tool_use") => {
                             let name = b.get("name").and_then(Value::as_str).unwrap_or("tool");
@@ -394,7 +396,15 @@ pub fn load_messages(path: &Path) -> Vec<Message> {
 }
 
 fn tool_input_summary(input: &Value) -> String {
-    for key in ["description", "command", "file_path", "pattern", "url", "query", "prompt"] {
+    for key in [
+        "description",
+        "command",
+        "file_path",
+        "pattern",
+        "url",
+        "query",
+        "prompt",
+    ] {
         if let Some(s) = input.get(key).and_then(Value::as_str) {
             return one_line(s);
         }
@@ -464,7 +474,10 @@ fn resolve_folder(input: &str) -> Result<String> {
     ensure!(path.is_absolute(), "enter an absolute path (or ~/…)");
     let path = fs::canonicalize(&path).with_context(|| format!("{}", path.display()))?;
     ensure!(path.is_dir(), "{} is not a folder", path.display());
-    Ok(path.to_str().context("folder name is not valid UTF-8")?.to_string())
+    Ok(path
+        .to_str()
+        .context("folder name is not valid UTF-8")?
+        .to_string())
 }
 
 /// Moves a session to another, existing working directory, so `claude --resume` finds it there.
@@ -567,7 +580,10 @@ fn rewrite_cwds(src: &Path, dst: &Path, old: &str, new: &str) -> Result<()> {
         // Copy first so the file never has wider permissions than the original.
         fs::copy(src, &tmp)?;
         fs::write(&tmp, &out)?;
-        File::options().write(true).open(&tmp)?.set_modified(meta.modified()?)?;
+        File::options()
+            .write(true)
+            .open(&tmp)?
+            .set_modified(meta.modified()?)?;
         Ok(fs::rename(&tmp, dst)?)
     };
     write().inspect_err(|_| {
@@ -669,13 +685,19 @@ mod tests {
 
     fn expected(old: &str, new: &str) -> String {
         transcript(old)
-            .replace(&format!(r#""z":1,"cwd":"{old}""#), &format!(r#""z":1,"cwd":"{new}""#))
+            .replace(
+                &format!(r#""z":1,"cwd":"{old}""#),
+                &format!(r#""z":1,"cwd":"{new}""#),
+            )
             .replace(&format!("{old}/sub"), &format!("{new}/sub"))
     }
 
     #[test]
     fn encodes_like_claude_code() {
-        assert_eq!(encode_project_dir("/mnt/Videos/_you.tube"), "-mnt-Videos--you-tube");
+        assert_eq!(
+            encode_project_dir("/mnt/Videos/_you.tube"),
+            "-mnt-Videos--you-tube"
+        );
         assert_eq!(encode_project_dir("/ü/😀"), "-----");
     }
 
@@ -686,7 +708,10 @@ mod tests {
         let s = fx.session(&old);
         assert_eq!(s.cwd.as_deref(), Some(old.as_str()));
 
-        assert_eq!(move_session(&fx.claude(), &s, &format!("{new}/")).unwrap(), new);
+        assert_eq!(
+            move_session(&fx.claude(), &s, &format!("{new}/")).unwrap(),
+            new
+        );
 
         let moved = fx.load();
         assert_eq!(moved.cwd.as_deref(), Some(new.as_str()));
