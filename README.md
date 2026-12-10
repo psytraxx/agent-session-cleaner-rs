@@ -13,6 +13,10 @@ size, message count, token usage and when it was last active. You can read a
 conversation, delete sessions you no longer need, or move a session to another
 folder so that `claude --resume` finds it there.
 
+![Session list with details pane](docs/sessions.png)
+
+![Conversation view](docs/conversation.png)
+
 ## Features
 
 - **List every session** across all projects, sorted by last activity, size,
@@ -96,6 +100,9 @@ cargo test
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 ```
+
+The screenshots above use made-up sessions. To regenerate them, run
+`scripts/screenshots.sh` (needs `tmux` and `rsvg-convert`).
 
 ### Releases
 
