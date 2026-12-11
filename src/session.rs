@@ -11,9 +11,42 @@ use chrono::{DateTime, Utc};
 use rayon::prelude::*;
 use serde_json::Value;
 
-/// Summary of one Claude Code session transcript (`projects/<dir>/<id>.jsonl`).
+use crate::copilot;
+
+/// The coding agent a session belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    Claude,
+    Copilot,
+}
+
+impl Source {
+    /// Short name, also the agent's command.
+    pub fn name(self) -> &'static str {
+        match self {
+            Source::Claude => "claude",
+            Source::Copilot => "copilot",
+        }
+    }
+
+    /// Name of the program, for messages.
+    pub fn app(self) -> &'static str {
+        match self {
+            Source::Claude => "Claude Code",
+            Source::Copilot => "Copilot CLI",
+        }
+    }
+
+    pub fn resume_command(self, id: &str) -> String {
+        format!("{} --resume {id}", self.name())
+    }
+}
+
+/// Summary of one session transcript: a Claude Code `projects/<dir>/<id>.jsonl`, or a
+/// Copilot CLI `session-state/<id>/events.jsonl` (see `copilot`).
 #[derive(Debug, Clone)]
 pub struct Session {
+    pub source: Source,
     pub id: String,
     pub path: PathBuf,
     pub project_dir: String,
@@ -26,7 +59,7 @@ pub struct Session {
     pub assistant_msgs: usize,
     pub size: u64,
     pub mtime: Option<SystemTime>,
-    /// A Claude Code process is currently running this session.
+    /// A Claude Code or Copilot CLI process is currently running this session.
     pub live: bool,
     pub model: Option<String>,
     pub branch: Option<String>,
@@ -48,12 +81,38 @@ impl Session {
     pub fn project(&self) -> String {
         match &self.cwd {
             Some(cwd) => shorten_home(cwd),
+            None if self.project_dir.is_empty() => "—".into(),
             None => self.project_dir.clone(),
         }
     }
 
     pub fn last_active(&self) -> Option<DateTime<Utc>> {
         self.end.or(self.start)
+    }
+
+    /// An empty session, to be filled in by a parser.
+    pub(crate) fn new(source: Source, id: String, path: &Path, size: u64) -> Self {
+        Session {
+            source,
+            id,
+            path: path.to_path_buf(),
+            project_dir: String::new(),
+            cwd: None,
+            title: None,
+            first_prompt: None,
+            start: None,
+            end: None,
+            user_msgs: 0,
+            assistant_msgs: 0,
+            size,
+            mtime: None,
+            live: false,
+            model: None,
+            branch: None,
+            version: None,
+            input_tokens: 0,
+            output_tokens: 0,
+        }
     }
 }
 
@@ -82,54 +141,96 @@ pub enum Role {
     Tool,
 }
 
-pub fn claude_dir() -> PathBuf {
-    if let Some(arg) = std::env::args().nth(1) {
-        return PathBuf::from(arg);
-    }
-    if let Ok(dir) = std::env::var("CLAUDE_CONFIG_DIR") {
-        return PathBuf::from(dir);
-    }
-    dirs::home_dir().unwrap_or_default().join(".claude")
+/// Where each agent keeps its sessions.
+#[derive(Debug, Clone)]
+pub struct DataDirs {
+    /// Claude Code's config dir: the first argument, `$CLAUDE_CONFIG_DIR` or `~/.claude`.
+    pub claude: PathBuf,
+    /// Copilot CLI's config dir: `$COPILOT_HOME` or `~/.copilot`.
+    pub copilot: PathBuf,
 }
 
-/// Loads every session. Sessions in `prev` whose file is unchanged (same size and mtime)
-/// are reused instead of re-parsed, so frequent reloads stay cheap.
-pub fn load_all(claude_dir: &Path, prev: &[Session]) -> Result<Vec<Session>> {
+impl DataDirs {
+    pub fn from_env() -> Self {
+        let home = dirs::home_dir().unwrap_or_default();
+        let claude = std::env::args()
+            .nth(1)
+            .or_else(|| std::env::var("CLAUDE_CONFIG_DIR").ok())
+            .map_or_else(|| home.join(".claude"), PathBuf::from);
+        let copilot =
+            std::env::var("COPILOT_HOME").map_or_else(|_| home.join(".copilot"), PathBuf::from);
+        DataDirs { claude, copilot }
+    }
+}
+
+/// Loads every session of both agents; an agent whose folder does not exist is skipped.
+/// Sessions in `prev` whose file is unchanged (same size and mtime) are reused instead of
+/// re-parsed, so frequent reloads stay cheap.
+pub fn load_all(dirs: &DataDirs, prev: &[Session]) -> Result<Vec<Session>> {
     let prev: HashMap<&Path, &Session> = prev.iter().map(|s| (s.path.as_path(), s)).collect();
-    let live = live_session_ids(claude_dir);
-    let projects = claude_dir.join("projects");
+    let projects = dirs.claude.join("projects");
+    let copilot_state = dirs.copilot.join(copilot::STATE_DIR);
+    ensure!(
+        projects.is_dir() || copilot_state.is_dir(),
+        "found neither {} nor {}",
+        projects.display(),
+        copilot_state.display()
+    );
+    let live = live_session_ids(&dirs.claude);
+    // (source, project dir name, transcript)
     let mut files = Vec::new();
-    for entry in fs::read_dir(&projects)? {
-        let entry = entry?;
-        if !entry.file_type()?.is_dir() {
-            continue;
-        }
-        let dir_name = entry.file_name().to_string_lossy().into_owned();
-        for f in fs::read_dir(entry.path())?.flatten() {
-            let p = f.path();
-            if p.extension().is_some_and(|e| e == "jsonl") && p.is_file() {
-                files.push((dir_name.clone(), p));
+    if projects.is_dir() {
+        for entry in fs::read_dir(&projects)? {
+            let entry = entry?;
+            if !entry.file_type()?.is_dir() {
+                continue;
+            }
+            let dir_name = entry.file_name().to_string_lossy().into_owned();
+            for f in fs::read_dir(entry.path())?.flatten() {
+                let p = f.path();
+                if p.extension().is_some_and(|e| e == "jsonl") && p.is_file() {
+                    files.push((Source::Claude, dir_name.clone(), p));
+                }
             }
         }
     }
+    if copilot_state.is_dir() {
+        files.extend(
+            copilot::transcripts(&copilot_state)?
+                .into_iter()
+                .map(|p| (Source::Copilot, String::new(), p)),
+        );
+    }
     let sessions: Vec<Session> = files
         .par_iter()
-        .filter_map(|(dir, p)| {
+        .filter_map(|(source, dir, p)| {
             let meta = fs::metadata(p).ok()?;
             let mtime = meta.modified().ok();
             let mut s = match prev.get(p.as_path()) {
                 Some(old) if old.size == meta.len() && old.mtime == mtime => (*old).clone(),
                 _ => {
-                    let mut s = parse_summary(dir, p).ok()?;
+                    let mut s = match source {
+                        Source::Claude => parse_summary(dir, p),
+                        Source::Copilot => copilot::parse_summary(p),
+                    }
+                    .ok()?;
                     s.mtime = mtime;
                     s
                 }
             };
-            s.live = live.contains(&s.id);
+            s.live = match source {
+                Source::Claude => live.contains(&s.id),
+                Source::Copilot => copilot::is_live(p),
+            };
             Some(s)
         })
         .collect();
     Ok(sessions)
+}
+
+/// Whether process `pid` is running. Only checked on Linux; elsewhere assumed to be.
+pub(crate) fn pid_alive(pid: u64) -> bool {
+    !cfg!(target_os = "linux") || Path::new(&format!("/proc/{pid}")).exists()
 }
 
 /// Session ids of running Claude Code processes (from `sessions/<pid>.json`).
@@ -149,10 +250,7 @@ fn live_session_ids(claude_dir: &Path) -> HashSet<String> {
         else {
             continue;
         };
-        let alive = match v.get("pid").and_then(Value::as_u64) {
-            Some(pid) if cfg!(target_os = "linux") => Path::new(&format!("/proc/{pid}")).exists(),
-            _ => true,
-        };
+        let alive = v.get("pid").and_then(Value::as_u64).is_none_or(pid_alive);
         if alive && let Some(id) = v.get("sessionId").and_then(Value::as_str) {
             out.insert(id.to_string());
         }
@@ -160,7 +258,7 @@ fn live_session_ids(claude_dir: &Path) -> HashSet<String> {
     out
 }
 
-fn parse_ts(v: &Value) -> Option<DateTime<Utc>> {
+pub(crate) fn parse_ts(v: &Value) -> Option<DateTime<Utc>> {
     v.get("timestamp")?.as_str()?.parse::<DateTime<Utc>>().ok()
 }
 
@@ -170,26 +268,8 @@ fn parse_summary(project_dir: &str, path: &Path) -> Result<Session> {
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let mut s = Session {
-        id,
-        path: path.to_path_buf(),
-        project_dir: project_dir.to_string(),
-        cwd: None,
-        title: None,
-        first_prompt: None,
-        start: None,
-        end: None,
-        user_msgs: 0,
-        assistant_msgs: 0,
-        size,
-        mtime: None,
-        live: false,
-        model: None,
-        branch: None,
-        version: None,
-        input_tokens: 0,
-        output_tokens: 0,
-    };
+    let mut s = Session::new(Source::Claude, id, path, size);
+    s.project_dir = project_dir.to_string();
 
     let mut seen_ids = std::collections::HashSet::new();
     let reader = BufReader::new(File::open(path)?);
@@ -296,11 +376,11 @@ fn user_prompt_text(v: &Value) -> Option<String> {
     Some(t.to_string())
 }
 
-fn one_line(s: &str) -> String {
+pub(crate) fn one_line(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn truncate(s: &str, max: usize) -> String {
+pub(crate) fn truncate(s: &str, max: usize) -> String {
     if s.chars().count() <= max {
         s.to_string()
     } else {
@@ -311,7 +391,10 @@ fn truncate(s: &str, max: usize) -> String {
 }
 
 /// Loads the full conversation of a session for display.
-pub fn load_messages(path: &Path) -> Vec<Message> {
+pub fn load_messages(path: &Path, source: Source) -> Vec<Message> {
+    if source == Source::Copilot {
+        return copilot::load_messages(path);
+    }
     let Ok(file) = File::open(path) else {
         return Vec::new();
     };
@@ -395,11 +478,12 @@ pub fn load_messages(path: &Path) -> Vec<Message> {
     out
 }
 
-fn tool_input_summary(input: &Value) -> String {
+pub(crate) fn tool_input_summary(input: &Value) -> String {
     for key in [
         "description",
         "command",
         "file_path",
+        "path",
         "pattern",
         "url",
         "query",
@@ -414,8 +498,13 @@ fn tool_input_summary(input: &Value) -> String {
 
 /// Deletes a session transcript and the per-session data Claude Code keeps elsewhere:
 /// the sibling `<id>/` dir (subagent transcripts), `file-history/<id>`, `session-env/<id>`,
-/// `tasks/<id>`, `debug/<id>.txt` and `todos/<id>*`. Returns how many paths were removed.
-pub fn delete_session(claude_dir: &Path, s: &Session) -> Result<usize> {
+/// `tasks/<id>`, `debug/<id>.txt` and `todos/<id>*`. A Copilot CLI session is deleted by
+/// `copilot::delete_session`. Returns how many paths were removed.
+pub fn delete_session(dirs: &DataDirs, s: &Session) -> Result<usize> {
+    if s.source == Source::Copilot {
+        return copilot::delete_session(s);
+    }
+    let claude_dir = &dirs.claude;
     fs::remove_file(&s.path)?;
     let mut removed = 1;
     let mut extra = vec![
@@ -483,7 +572,12 @@ fn resolve_folder(input: &str) -> Result<String> {
 /// Moves a session to another, existing working directory, so `claude --resume` finds it there.
 /// Refiles the transcript and its sibling `<id>/` dir and updates the recorded `cwd`s; the
 /// conversation itself is left untouched. Returns the resolved new folder.
+/// Only for Claude Code: Copilot CLI resumes a session from any folder.
 pub fn move_session(claude_dir: &Path, s: &Session, target: &str) -> Result<String> {
+    ensure!(
+        s.source == Source::Claude,
+        "only Claude Code sessions can be moved"
+    );
     let new_cwd = resolve_folder(target)?;
     let old_cwd = s.cwd.as_deref().context("session has no recorded folder")?;
     // The list may be stale by now, so check again.
@@ -657,7 +751,11 @@ mod tests {
             self.load()
         }
         fn load(&self) -> Session {
-            let mut all = load_all(&self.claude(), &[]).unwrap();
+            let dirs = DataDirs {
+                claude: self.claude(),
+                copilot: self.0.join("copilot"),
+            };
+            let mut all = load_all(&dirs, &[]).unwrap();
             assert_eq!(all.len(), 1);
             all.remove(0)
         }

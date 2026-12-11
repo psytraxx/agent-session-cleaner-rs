@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Generates a fake Claude Code config dir with made-up sessions, for screenshots and demos.
+"""Generates fake Claude Code and Copilot CLI config dirs with made-up sessions, for
+screenshots and demos.
 
-Usage: scripts/demo-data.py <out-dir>
-Then:  claude-cleaner <out-dir>
+Usage: scripts/demo-data.py <claude-dir> [<copilot-dir>]
+Then:  COPILOT_HOME=<copilot-dir> claude-cleaner <claude-dir>
 """
 
 import json
@@ -102,13 +103,70 @@ def write_session(root: str, rel: str, branch, prompt: str, hours_ago: float) ->
     os.utime(path, (t.timestamp(), t.timestamp()))
 
 
+COPILOT_SESSIONS = [
+    ("workspace/infra", "main", "Add a GitHub Actions workflow that runs terraform plan", 5),
+    ("workspace/esp32-weather-station", "main", "Explain the BME280 calibration registers", 30),
+    ("workspace/blog", "main", "Fix the broken links in the RSS feed", 300),
+]
+COPILOT_TOOLS = [
+    ("bash", {"command": "terraform plan", "description": "Run terraform plan"}),
+    ("view", {"path": "src/main.rs"}),
+    ("edit", {"path": "README.md"}),
+]
+
+
+def write_copilot_session(root: str, rel: str, branch, prompt: str, hours_ago: float) -> None:
+    cwd = os.path.join(HOME, rel)
+    sid = str(uuid.UUID(int=random.getrandbits(128)))
+    d = os.path.join(root, "session-state", sid)
+    os.makedirs(d, exist_ok=True)
+    t = NOW - timedelta(hours=hours_ago, minutes=random.randint(20, 90))
+    lines = []
+
+    def event(ty, data):
+        nonlocal t
+        t += timedelta(seconds=random.randint(5, 120))
+        lines.append({"type": ty, "id": str(uuid.uuid4()), "timestamp": ts(t), "data": data})
+
+    event("session.start", {"sessionId": sid, "version": 1, "producer": "copilot-agent",
+                            "copilotVersion": "1.0.124", "startTime": ts(t),
+                            "selectedModel": "gpt-5.5",
+                            "context": {"cwd": cwd, "branch": branch}})
+    event("user.message", {"content": prompt})
+    for i in range(random.randint(2, 8)):
+        name, args = random.choice(COPILOT_TOOLS)
+        call = f"call_{i}"
+        event("assistant.message", {"messageId": str(uuid.uuid4()), "model": "gpt-5.5",
+                                    "content": random.choice(REPLIES),
+                                    "toolRequests": [{"toolCallId": call, "name": name,
+                                                      "arguments": args}]})
+        event("assistant.usage", {"model": "gpt-5.5",
+                                  "inputTokens": random.randint(10_000, 120_000),
+                                  "outputTokens": random.randint(200, 4_000)})
+        event("tool.execution_complete", {"toolCallId": call, "success": True,
+                                          "result": {"content": "ok"}})
+    event("assistant.message", {"messageId": str(uuid.uuid4()), "model": "gpt-5.5",
+                                "content": REPLIES[-1]})
+    event("session.title_changed", {"title": prompt})
+
+    path = os.path.join(d, "events.jsonl")
+    with open(path, "w") as f:
+        for line in lines:
+            f.write(json.dumps(line) + "\n")
+    os.utime(path, (t.timestamp(), t.timestamp()))
+
+
 def main() -> None:
-    if len(sys.argv) != 2:
+    if len(sys.argv) not in (2, 3):
         sys.exit(__doc__)
     root = sys.argv[1]
     for args in SESSIONS:
         write_session(root, *args)
     print(f"wrote {len(SESSIONS)} sessions to {root}")
+    if len(sys.argv) == 3:
+        for args in COPILOT_SESSIONS:
+            write_copilot_session(sys.argv[2], *args)
+        print(f"wrote {len(COPILOT_SESSIONS)} Copilot sessions to {sys.argv[2]}")
 
 
 if __name__ == "__main__":

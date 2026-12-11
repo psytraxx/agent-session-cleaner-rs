@@ -3,11 +3,11 @@ name = "claude-cleaner"
 version = "0.1.1"
 edition = "2024"
 rust-version = "1.88"
-description = "Terminal UI to browse, delete and move Claude Code sessions"
+description = "Terminal UI to browse, delete and move Claude Code and Copilot CLI sessions"
 license = "MIT"
 repository = "https://github.com/psytraxx/claude-cleaner-rs"
 readme = "README.md"
-keywords = ["claude", "claude-code", "tui", "cli"]
+keywords = ["claude", "claude-code", "copilot", "tui", "cli"]
 categories = ["command-line-utilities"]
 
 [profile.release]
