@@ -3,7 +3,7 @@
 screenshots and demos.
 
 Usage: scripts/demo-data.py <claude-dir> [<copilot-dir>]
-Then:  COPILOT_HOME=<copilot-dir> claude-cleaner <claude-dir>
+Then:  COPILOT_HOME=<copilot-dir> agent-session-cleaner <claude-dir>
 """
 
 import json
@@ -22,8 +22,8 @@ SESSIONS = [
     ("workspace/esp32-weather-station", "feat/deep-sleep", "Add deep sleep between measurements to save battery", 26),
     ("workspace/infra", "main", "Write a Terraform module for an S3 bucket with lifecycle rules", 3),
     ("workspace/infra", "ci/cache", "Speed up the Docker build in CI with layer caching", 50),
-    ("workspace/claude-cleaner-rs", "main", "Build a TUI to browse and delete Claude Code sessions", 1),
-    ("workspace/claude-cleaner-rs", "main", "Add a move dialog so sessions can be refiled to another folder", 8),
+    ("workspace/agent-session-cleaner-rs", "main", "Build a TUI to browse and delete Claude Code sessions", 1),
+    ("workspace/agent-session-cleaner-rs", "main", "Add a move dialog so sessions can be refiled to another folder", 8),
     ("workspace/blog", "draft/rust-tui", "Proofread my post about building TUIs with ratatui", 120),
     ("workspace/home-assistant", "main", "Why does my Zigbee motion sensor drop off the network?", 200),
     ("workspace/dotfiles", "main", "Convert my zsh aliases to fish abbreviations", 400),

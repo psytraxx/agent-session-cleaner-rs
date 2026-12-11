@@ -11,7 +11,7 @@ cargo build --release --quiet
 python3 -I scripts/demo-data.py "$tmp/claude" "$tmp/copilot" >/dev/null
 
 tmux new-session -d -s cc-shot -x 130 -y 22 \
-  "TERM=xterm-256color COLORTERM=truecolor COPILOT_HOME=$tmp/copilot ./target/release/claude-cleaner $tmp/claude"
+  "TERM=xterm-256color COLORTERM=truecolor COPILOT_HOME=$tmp/copilot ./target/release/agent-session-cleaner $tmp/claude"
 sleep 1.5
 
 shot() {

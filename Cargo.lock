@@ -3,6 +3,18 @@
 version = 4
 
 [[package]]
+name = "agent-session-cleaner"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "dirs",
+ "ratatui",
+ "rayon",
+ "serde_json",
+]
+
+[[package]]
 name = "aho-corasick"
 version = "1.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -152,18 +164,6 @@ dependencies = [
  "num-traits",
  "wasm-bindgen",
  "windows-link 0.2.1",
-]
-
-[[package]]
-name = "claude-cleaner"
-version = "0.2.0"
-dependencies = [
- "anyhow",
- "chrono",
- "dirs",
- "ratatui",
- "rayon",
- "serde_json",
 ]
 
 [[package]]

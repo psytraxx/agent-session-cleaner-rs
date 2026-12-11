@@ -1,11 +1,11 @@
 [package]
-name = "claude-cleaner"
+name = "agent-session-cleaner"
 version = "0.2.0"
 edition = "2024"
 rust-version = "1.88"
 description = "Terminal UI to browse, delete and move Claude Code and Copilot CLI sessions"
 license = "MIT"
-repository = "https://github.com/psytraxx/claude-cleaner-rs"
+repository = "https://github.com/psytraxx/agent-session-cleaner-rs"
 readme = "README.md"
 keywords = ["claude", "claude-code", "copilot", "tui", "cli"]
 categories = ["command-line-utilities"]

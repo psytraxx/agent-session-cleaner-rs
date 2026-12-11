@@ -1,4 +1,4 @@
-# claude-cleaner
+# agent-session-cleaner
 
 A ratatui TUI for browsing, deleting and moving Claude Code sessions stored under
 `~/.claude` (or `$CLAUDE_CONFIG_DIR`, or a directory passed as the first argument),
