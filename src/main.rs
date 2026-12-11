@@ -1,3 +1,4 @@
+mod copilot;
 mod session;
 
 use std::{
@@ -21,7 +22,7 @@ use ratatui::{
     },
 };
 
-use session::{Message, Role, Session, human_size, human_tokens};
+use session::{DataDirs, Message, Role, Session, Source, human_size, human_tokens};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SortBy {
@@ -60,7 +61,7 @@ enum Mode {
 }
 
 struct App {
-    claude_dir: PathBuf,
+    dirs: DataDirs,
     sessions: Vec<Session>,
     /// Indices into `sessions` that pass the filter, in display order.
     visible: Vec<usize>,
@@ -80,9 +81,9 @@ struct App {
 }
 
 impl App {
-    fn new(claude_dir: PathBuf) -> Result<Self> {
+    fn new(dirs: DataDirs) -> Result<Self> {
         let mut app = App {
-            claude_dir,
+            dirs,
             sessions: Vec::new(),
             visible: Vec::new(),
             table: TableState::default(),
@@ -104,7 +105,7 @@ impl App {
     fn reload(&mut self) -> Result<()> {
         // Remember the selection by id: indices into `sessions` are invalid after a reload.
         let selected_id = self.selected().map(|s| s.id.clone());
-        self.sessions = session::load_all(&self.claude_dir, &self.sessions)?;
+        self.sessions = session::load_all(&self.dirs, &self.sessions)?;
         self.visible.clear();
         self.refresh_view_selecting(selected_id);
         self.last_reload = Instant::now();
@@ -127,6 +128,7 @@ impl App {
                 }
                 let s = &self.sessions[i];
                 [
+                    Some(s.source.name()),
                     Some(s.display_title()),
                     s.first_prompt.as_deref(),
                     Some(&s.project()),
@@ -174,13 +176,15 @@ impl App {
     }
 
     fn messages(&mut self) -> Rc<Vec<Message>> {
-        let Some((path, mtime)) = self.selected().map(|s| (s.path.clone(), s.mtime)) else {
+        let Some((path, mtime, source)) =
+            self.selected().map(|s| (s.path.clone(), s.mtime, s.source))
+        else {
             return Rc::new(Vec::new());
         };
         match self.cache.get(&path) {
             Some((m, msgs)) if *m == mtime => msgs.clone(),
             _ => {
-                let msgs = Rc::new(session::load_messages(&path));
+                let msgs = Rc::new(session::load_messages(&path, source));
                 self.cache.insert(path, (mtime, msgs.clone()));
                 msgs
             }
@@ -250,10 +254,10 @@ impl App {
     fn ask_delete(&mut self) {
         let Some(s) = self.selected() else { return };
         if s.live {
-            self.status = Some(
-                "This session is running in Claude Code: it would recreate the file. Exit it first."
-                    .into(),
-            );
+            self.status = Some(format!(
+                "This session is running in {}: it would recreate the file. Exit it first.",
+                s.source.app()
+            ));
             return;
         }
         self.prev_mode = self.mode;
@@ -262,8 +266,18 @@ impl App {
 
     fn ask_move(&mut self) {
         let Some(s) = self.selected() else { return };
+        if s.source == Source::Copilot {
+            self.status = Some(format!(
+                "Copilot sessions are not tied to a folder: {} works anywhere.",
+                s.source.resume_command(&s.id)
+            ));
+            return;
+        }
         if s.live {
-            self.status = Some("This session is running in Claude Code. Exit it first.".into());
+            self.status = Some(format!(
+                "This session is running in {}. Exit it first.",
+                s.source.app()
+            ));
             return;
         }
         let Some(cwd) = &s.cwd else {
@@ -303,7 +317,7 @@ impl App {
         let Some(s) = self.selected().cloned() else {
             return;
         };
-        let folder = match session::move_session(&self.claude_dir, &s, &self.move_target) {
+        let folder = match session::move_session(&self.dirs.claude, &s, &self.move_target) {
             Ok(folder) => folder,
             // Stay in the dialog so the path can be corrected.
             Err(e) => {
@@ -318,9 +332,9 @@ impl App {
         self.visible.clear();
         self.status = Some(match self.reload() {
             Ok(()) => format!(
-                "Moved to {}. Run there: claude --resume {}",
+                "Moved to {}. Run there: {}",
                 session::shorten_home(&folder),
-                s.id
+                s.source.resume_command(&s.id)
             ),
             Err(e) => format!("Moved, but reload failed: {e}"),
         });
@@ -382,7 +396,7 @@ impl App {
                 let Some(s) = self.selected().cloned() else {
                     return;
                 };
-                match session::delete_session(&self.claude_dir, &s) {
+                match session::delete_session(&self.dirs, &s) {
                     Ok(n) => {
                         self.cache.remove(&s.path);
                         self.sessions.retain(|x| x.path != s.path);
@@ -444,6 +458,14 @@ fn fmt_duration(s: &Session) -> String {
 }
 
 const ACCENT: Color = Color::Rgb(217, 119, 87);
+const COPILOT: Color = Color::Rgb(160, 120, 230);
+
+fn source_color(s: Source) -> Color {
+    match s {
+        Source::Claude => ACCENT,
+        Source::Copilot => COPILOT,
+    }
+}
 
 fn draw(f: &mut Frame, app: &mut App) {
     let [header, body, footer] = Layout::vertical([
@@ -485,7 +507,7 @@ fn draw_header(f: &mut Frame, app: &App, area: Rect) {
     let total: u64 = app.sessions.iter().map(|s| s.size).sum();
     let shown: u64 = app.visible.iter().map(|&i| app.sessions[i].size).sum();
     let mut spans = vec![
-        " claude sessions ".bold().fg(Color::Black).bg(ACCENT),
+        " agent sessions ".bold().fg(Color::Black).bg(ACCENT),
         format!(
             "  {} / {} sessions · {} / {} · sorted by {}",
             app.visible.len(),
@@ -521,6 +543,7 @@ fn draw_table(f: &mut Frame, app: &mut App, area: Rect) {
                 } else {
                     Cell::from(fmt_ago(s.last_active())).style(Style::new().fg(Color::Gray))
                 },
+                Cell::from(s.source.name()).style(Style::new().fg(source_color(s.source))),
                 Cell::from(s.project()).style(Style::new().fg(Color::Cyan)),
                 Cell::from(s.display_title().to_string()),
                 Cell::from(format!("{:>4}", s.user_msgs + s.assistant_msgs))
@@ -535,6 +558,7 @@ fn draw_table(f: &mut Frame, app: &mut App, area: Rect) {
         rows,
         [
             Constraint::Length(10),
+            Constraint::Length(7),
             Constraint::Percentage(30),
             Constraint::Fill(1),
             Constraint::Length(4),
@@ -542,7 +566,7 @@ fn draw_table(f: &mut Frame, app: &mut App, area: Rect) {
         ],
     )
     .header(
-        Row::new(["Active", "Project", "Title", "Msgs", "Size"])
+        Row::new(["Active", "Agent", "Project", "Title", "Msgs", "Size"])
             .style(Style::new().bold().fg(ACCENT)),
     )
     .row_highlight_style(
@@ -587,6 +611,7 @@ fn draw_detail(f: &mut Frame, app: &mut App, area: Rect) {
     let mut lines = vec![
         Line::from(s.display_title().to_string()).bold().fg(ACCENT),
         Line::raw(""),
+        kv("agent", s.source.app().to_string()),
         kv("id", s.id.clone()),
         kv("project", s.project()),
         kv("branch", s.branch.clone().unwrap_or_else(|| "—".into())),
@@ -610,7 +635,7 @@ fn draw_detail(f: &mut Frame, app: &mut App, area: Rect) {
         ),
         kv("size", human_size(s.size)),
         kv("version", s.version.clone().unwrap_or_else(|| "—".into())),
-        kv("resume", format!("claude --resume {}", s.id)),
+        kv("resume", s.source.resume_command(&s.id)),
         Line::raw(""),
         Line::from("Recent prompts").bold().underlined(),
     ];
@@ -640,7 +665,10 @@ fn draw_conversation(f: &mut Frame, app: &mut App, area: Rect) {
     for m in msgs.iter() {
         let (label, style) = match m.role {
             Role::User => ("You", Style::new().fg(Color::Green).bold()),
-            Role::Assistant => ("Claude", Style::new().fg(ACCENT).bold()),
+            Role::Assistant => match s.source {
+                Source::Claude => ("Claude", Style::new().fg(ACCENT).bold()),
+                Source::Copilot => ("Copilot", Style::new().fg(COPILOT).bold()),
+            },
             Role::Tool => ("", Style::new().fg(Color::DarkGray)),
         };
         if m.role == Role::Tool {
@@ -813,9 +841,8 @@ fn run(term: &mut DefaultTerminal, mut app: App) -> Result<()> {
 }
 
 fn main() -> Result<()> {
-    let dir = session::claude_dir();
-    let app = App::new(dir.clone())
-        .map_err(|e| anyhow::anyhow!("failed to read sessions from {}: {e}", dir.display()))?;
+    let app = App::new(DataDirs::from_env())
+        .map_err(|e| anyhow::anyhow!("failed to read sessions: {e}"))?;
     let mut term = ratatui::init();
     let res = run(&mut term, app);
     ratatui::restore();

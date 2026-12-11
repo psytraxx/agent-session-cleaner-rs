@@ -4,7 +4,9 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 A terminal UI for browsing, reading, deleting and moving your
-[Claude Code](https://claude.com/claude-code) sessions.
+[Claude Code](https://claude.com/claude-code) sessions, and for browsing, reading
+and deleting your [GitHub Copilot CLI](https://github.com/github/copilot-cli)
+sessions.
 
 Claude Code keeps every conversation as a JSONL transcript under
 `~/.claude/projects/`, along with extra per-session data in other folders. Over
@@ -12,6 +14,9 @@ time this grows large. claude-cleaner lists every session with its project,
 size, message count, token usage and when it was last active. You can read a
 conversation, delete sessions you no longer need, or move a session to another
 folder so that `claude --resume` finds it there.
+
+Copilot CLI sessions from `~/.copilot/session-state/` appear in the same list,
+marked `copilot` in the Agent column.
 
 ![Session list with details pane](docs/sessions.png)
 
@@ -30,7 +35,12 @@ folder so that `claude --resume` finds it there.
   and its recorded working directory is updated. The conversation itself is
   not changed.
 - **Live reload**: the list updates as sessions change. Sessions that are
-  still running in Claude Code are detected and cannot be moved.
+  still running in Claude Code or Copilot CLI are detected and cannot be
+  deleted or moved.
+- **Copilot CLI sessions**: listed, readable and deletable like Claude Code
+  sessions. Deleting removes the session's folder under `session-state/`, as
+  Copilot CLI itself does. They cannot be moved, because
+  `copilot --resume <id>` works from any folder.
 
 ## Installation
 
@@ -82,6 +92,9 @@ claude-cleaner              # uses $CLAUDE_CONFIG_DIR, or ~/.claude
 claude-cleaner /path/to/.claude
 ```
 
+Copilot CLI sessions are read from `$COPILOT_HOME`, or `~/.copilot`. Either
+folder can be missing.
+
 ### Keys
 
 **Session list**
@@ -96,7 +109,7 @@ claude-cleaner /path/to/.claude
 | `s`                 | Change the sort order               |
 | `r`                 | Reload                              |
 | `d`, `Del`          | Delete the session (asks to confirm) |
-| `m`                 | Move the session to another folder  |
+| `m`                 | Move the session to another folder (Claude Code only) |
 | `q`, `Esc`          | Quit (`Esc` clears the filter first) |
 
 **Conversation view**
@@ -116,8 +129,8 @@ claude-cleaner /path/to/.claude
 
 ## Caution
 
-Deleting a session cannot be undone. Make a backup of `~/.claude` if you are
-unsure. Exit a session in Claude Code before you move it.
+Deleting a session cannot be undone. Make a backup of `~/.claude` and
+`~/.copilot` if you are unsure. Exit a session in Claude Code before you move it.
 
 ## Development
 
