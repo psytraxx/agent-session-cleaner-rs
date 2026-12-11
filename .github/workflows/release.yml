@@ -49,7 +49,7 @@ jobs:
       - uses: mozilla-actions/sccache-action@v0.0.11
       - uses: taiki-e/upload-rust-binary-action@v1
         with:
-          bin: claude-cleaner
+          bin: agent-session-cleaner
           target: ${{ matrix.target }}
           archive: $bin-$tag-$target
           checksum: sha256

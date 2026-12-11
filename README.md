@@ -1,6 +1,6 @@
-# claude-cleaner
+# agent-session-cleaner
 
-[![CI](https://github.com/psytraxx/claude-cleaner-rs/actions/workflows/ci.yml/badge.svg)](https://github.com/psytraxx/claude-cleaner-rs/actions/workflows/ci.yml)
+[![CI](https://github.com/psytraxx/agent-session-cleaner-rs/actions/workflows/ci.yml/badge.svg)](https://github.com/psytraxx/agent-session-cleaner-rs/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 A terminal UI for browsing, reading, deleting and moving your
@@ -10,7 +10,7 @@ sessions.
 
 Claude Code keeps every conversation as a JSONL transcript under
 `~/.claude/projects/`, along with extra per-session data in other folders. Over
-time this grows large. claude-cleaner lists every session with its project,
+time this grows large. agent-session-cleaner lists every session with its project,
 size, message count, token usage and when it was last active. You can read a
 conversation, delete sessions you no longer need, or move a session to another
 folder so that `claude --resume` finds it there.
@@ -49,7 +49,7 @@ and delete them the same way. Filter with `/copilot` to see only them.
 
 ### Prebuilt binaries
 
-Each [release](https://github.com/psytraxx/claude-cleaner-rs/releases) has
+Each [release](https://github.com/psytraxx/agent-session-cleaner-rs/releases) has
 binaries for Linux on x86_64 and arm64 (aarch64). They need glibc 2.39 or
 later, for example Ubuntu 24.04, Debian 13 or Fedora 40. On older systems,
 [build from source](#from-source).
@@ -57,14 +57,14 @@ later, for example Ubuntu 24.04, Debian 13 or Fedora 40. On older systems,
 To install the latest release into `~/.local/bin`:
 
 ```sh
-repo=psytraxx/claude-cleaner-rs
+repo=psytraxx/agent-session-cleaner-rs
 tag=$(curl -fsSLo /dev/null -w '%{url_effective}' "https://github.com/$repo/releases/latest" | sed 's|.*/||')
-asset="claude-cleaner-$tag-$(uname -m)-unknown-linux-gnu"
+asset="agent-session-cleaner-$tag-$(uname -m)-unknown-linux-gnu"
 curl -fsSLO "https://github.com/$repo/releases/download/$tag/$asset.tar.gz"
 curl -fsSLO "https://github.com/$repo/releases/download/$tag/$asset.sha256"
 sha256sum -c "$asset.sha256"
 tar xzf "$asset.tar.gz"
-install -Dm755 claude-cleaner ~/.local/bin/claude-cleaner
+install -Dm755 agent-session-cleaner ~/.local/bin/agent-session-cleaner
 ```
 
 The `sha256sum -c` step checks the download against its published checksum.
@@ -74,10 +74,10 @@ again.
 With the GitHub CLI, you can download and check a release this way:
 
 ```sh
-gh release download -R psytraxx/claude-cleaner-rs -p "*$(uname -m)*"
-sha256sum -c claude-cleaner-*.sha256
-tar xzf claude-cleaner-*.tar.gz
-install -Dm755 claude-cleaner ~/.local/bin/claude-cleaner
+gh release download -R psytraxx/agent-session-cleaner-rs -p "*$(uname -m)*"
+sha256sum -c agent-session-cleaner-*.sha256
+tar xzf agent-session-cleaner-*.tar.gz
+install -Dm755 agent-session-cleaner ~/.local/bin/agent-session-cleaner
 ```
 
 ### From source
@@ -85,14 +85,14 @@ install -Dm755 claude-cleaner ~/.local/bin/claude-cleaner
 You need Rust 1.88 or later (edition 2024).
 
 ```sh
-cargo install --git https://github.com/psytraxx/claude-cleaner-rs
+cargo install --git https://github.com/psytraxx/agent-session-cleaner-rs
 ```
 
 ## Usage
 
 ```sh
-claude-cleaner              # uses $CLAUDE_CONFIG_DIR, or ~/.claude
-claude-cleaner /path/to/.claude
+agent-session-cleaner              # uses $CLAUDE_CONFIG_DIR, or ~/.claude
+agent-session-cleaner /path/to/.claude
 ```
 
 Copilot CLI sessions are read from `$COPILOT_HOME`, or `~/.copilot`. Either
