@@ -15,12 +15,15 @@ size, message count, token usage and when it was last active. You can read a
 conversation, delete sessions you no longer need, or move a session to another
 folder so that `claude --resume` finds it there.
 
-Copilot CLI sessions from `~/.copilot/session-state/` appear in the same list,
-marked `copilot` in the Agent column.
-
 ![Session list with details pane](docs/sessions.png)
 
 ![Conversation view](docs/conversation.png)
+
+GitHub Copilot CLI keeps its sessions under `~/.copilot/session-state/`. They
+appear in the same list, marked `copilot` in the Agent column, and you can read
+and delete them the same way. Filter with `/copilot` to see only them.
+
+![A Copilot CLI conversation](docs/copilot.png)
 
 ## Features
 

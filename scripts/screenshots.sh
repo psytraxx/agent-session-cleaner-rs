@@ -24,4 +24,9 @@ shot sessions
 tmux send-keys -t cc-shot Enter
 sleep 1
 shot conversation
-echo "wrote docs/sessions.png docs/conversation.png"
+tmux send-keys -t cc-shot Escape
+sleep 0.5
+tmux send-keys -t cc-shot / c o p i l o t Enter Enter
+sleep 1
+shot copilot
+echo "wrote docs/sessions.png docs/conversation.png docs/copilot.png"
